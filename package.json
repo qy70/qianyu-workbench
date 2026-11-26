@@ -1,0 +1,39 @@
+{
+  "name": "integer-cent-ledger",
+  "version": "1.0.0",
+  "description": "Zero-dependency, deterministic BigInt integer-cent commission ledger with tiered rates, configurable rounding, versioned policies, installment splits, cross-month recalculation, clawback debt tracking, and SHA-256 hash-chained auditability.",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./money": "./src/money.mjs",
+    "./rounding": "./src/rounding.mjs",
+    "./tiers": "./src/tiers.mjs",
+    "./policy": "./src/policy.mjs",
+    "./installments": "./src/installments.mjs",
+    "./ledger": "./src/ledger.mjs",
+    "./recalc": "./src/recalc.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node examples/demo.mjs"
+  },
+  "keywords": [
+    "ledger",
+    "commission",
+    "bigint",
+    "fintech",
+    "accounting",
+    "deterministic",
+    "audit",
+    "sha256",
+    "clawback",
+    "installments",
+    "ai-guardrails"
+  ],
+  "author": "Qianyu",
+  "license": "MIT"
+}

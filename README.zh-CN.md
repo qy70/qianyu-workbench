@@ -1,56 +1,82 @@
-# integer-cent-ledger（中文简版）
+<h1 align="center">千羽私域工作台（Qianyu Workbench · <code>v1.5.0</code>）</h1>
 
-> **零依赖、基于 `BigInt` 整数分的确定性阶梯佣金账本（Node.js ESM）**
->
-> **核心工程原则：金额计算必须由确定性代码完成，大模型只读不算账。**
+<p align="center">
+  <strong>人机分工与人工终审确认的内部运营工作台 &amp; 确定性 BigInt 整数分账引擎</strong><br>
+  AI 负责语义理解与拟稿 · 确定性代码掌控客户身份、资金账本与三方同步写操作
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> &nbsp;·&nbsp; 简体中文
+</p>
+
+<p align="center">
+  <a href="https://ssrqy.cn/projects/operations/"><img src="https://img.shields.io/badge/在线交互沙盒-ssrqy.cn%2Fprojects%2Foperations-2f6fed?style=flat-square" alt="在线交互沙盒"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/开源账本引擎-MIT_协议-27272a?style=flat-square" alt="MIT 协议"></a>
+  <img src="https://img.shields.io/badge/运行依赖-零依赖_ES_BigInt-27272a?style=flat-square" alt="零依赖">
+</p>
+
+> **产品与开源边界说明：** **千羽私域工作台（`v1.5.0`）** 是将客户接待、渠道结算、分层知识库与专属助理整合进一体的桌面业务系统——可在浏览器免安装体验全部 18 页交互演练：[**ssrqy.cn/projects/operations/**](https://ssrqy.cn/projects/operations/)。本仓库遵循 MIT 协议公开其**零依赖确定性资金账本核心**（`src/`：`BigInt` 整数分金额、版本化政策快照、跨月退款重算、佣金追回与 SHA-256 哈希链审计账本）及架构说明；完整内部 Electron 壳与业务接口适配器不在此仓公开分发。
 
 ---
 
-## 核心特性
+## 商业脱敏实机界面
 
-1. **全量 `BigInt` 整数分**：严格拒绝 IEEE-754 浮点数与超过 $2^{53}-1$ 的不安全 `number`，无精度丢失或浮点漂移，支持任意超大交易额。
-2. **阶梯佣金与可配置舍入**：支持按累计成交额分档的 `marginal`（边际累进）与 `flat`（整档/可选全期溯及）两种模式；统一采用 `BigInt` 基点（bps）运算，默认对称 `half-up`（四舍五入），可选 `floor`、`ceil`、`half-even`（银行家舍入）。
-3. **政策版本快照**：按订单生效日期匹配不可变政策快照，历史订单回算严格沿用下单当时生效的版本，不受后续政策变动污染。
-4. **跨月回算与差额分录**：当某月订单被修改或退款时，自动重算该月及后续所有受累计基数影响的月份，输出精确的月度差额分录（`ADJUSTMENT_DELTA`）。
-5. **确定性分期拆分**：按权重或均分拆分金额，严格保证各分期之和恒等于总额（支持 `largest-remainder`、`first`、`last`、`tail-absorb` 四种余数规则）。
-6. **防负已付保护与待追回债务**：发生退款追回（Clawback）时，优先抵扣待发放余额；若会触及已付佣金导致负数，绝不使已付为负，而是生成 `CLAWBACK_DEBT` 待追回债务分录，并支持后续新佣金自动抵扣或外部还款。
-7. **Append-Only SHA-256 Hash 链**：每条分录基于类型安全的规范化序列化绑定 `prevHash`，任何 1 分钱或字段篡改均可由 `verifyLedger()` 精准定位。
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/wb-wecom.webp" alt="企微工作台与人工确认拟稿" width="100%"><br>
+      <sub><strong>企微接待与人工审稿台</strong><br>AI 生成候选回复，外发前必须由人点确认</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/wb-channels.webp" alt="渠道成交与分佣结算台账" width="100%"><br>
+      <sub><strong>确定性渠道账本与结算</strong><br>SQLite <code>BEGIN IMMEDIATE</code> + <code>BigInt</code> 整数分账</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/wb-xiaoyu.webp" alt="按项目与角色隔离的专属助理" width="100%"><br>
+      <sub><strong>按项目/角色隔离的 AI 助理</strong><br>客服 / 朋友圈 / 小羽独立人设与记忆域</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 快速运行
+## 核心工程取舍：让确定性代码守住每一分钱与每次外发
 
-环境要求：**Node.js >= 18.0.0**（零外部依赖）。
+| 业务模块 | 大模型负责边界 | 确定性程序负责边界 |
+| --- | --- | --- |
+| **客户接待与跟进** | 结合历史对话与已审核知识库起草候选回复、朋友圈文案 | 弱身份视觉截屏补证（SHA-256 帧去重防重复入账）、本地档案绑定与人工确认放行门禁 |
+| **渠道回款与追回** | **严禁触碰任何金额计算或状态写入** | `SQLite WAL`（`BEGIN IMMEDIATE`）+ ES `BigInt` 整数分计算，冻结下单日政策快照、支持跨月退款差额与追回欠款（`CLAWBACK_DEBT`） |
+| **多方文档协同** | 总结运营反馈为可执行调整提案 | 按 50 块哈希实施三方 Diff 对账，保留人工手工编辑，拒绝静默覆盖 |
+| **多角色记忆隔离** | 在各自风格下产出更贴合业务场景的文本 | 按 <code>(项目 × 角色)</code> 强制隔离风格记忆与模型供应商参数，防止串库串项目 |
+
+在线直接体验完整 18 页业务演示（支持动态登记回款/退款重算）：[**ssrqy.cn/projects/operations/**](https://ssrqy.cn/projects/operations/)
+
+---
+
+## 开源确定性账本内核（`src/`，零第三方依赖 · MIT）
+
+| 模块文件 | 核心职责 | 工程特性 |
+| --- | --- | --- |
+| [`src/money.mjs`](src/money.mjs) | `BigInt` 整数分货币原语 | 严格拒绝 IEEE-754 浮点数与非安全整数，彻底消除精度漂移 |
+| [`src/rounding.mjs`](src/rounding.mjs) | 万分比基点可配舍入引擎 | 对称支持 `half-up`、`floor`、`ceil` 与银行家舍入 `half-even` |
+| [`src/tiers.mjs`](src/tiers.mjs) | 边际递进与全额跃迁阶梯分佣 | 保证分片累计严格守恒，无 1 分误差累积 |
+| [`src/policy.mjs`](src/policy.mjs) | 生效日版本化政策快照容器 | 防止后期修改返佣档位回溯污染历史订单 |
+| [`src/installments.mjs`](src/installments.mjs) | 分期付款与退款保总拆分 | 正向打款与负向退款均严格满足 `sum(parts) === totalCents` |
+| [`src/recalc.mjs`](src/recalc.mjs) | 跨月累计重算引擎 | 自动将延后发生的退款传播至历史月份，算出精确当期净差额 |
+| [`src/ledger.mjs`](src/ledger.mjs) | SHA-256 防篡改追加式审计账本 | 1 分钱改动或调序即破坏校验链；新入账优先自动冲抵 `CLAWBACK_DEBT` |
+
+### 本地运行 32 项单元测试与演练（`Node >= 18`，免 `npm install`）
 
 ```bash
-# 运行全部单元测试（node:test）
-node --test
-
-# 运行端到端示例
+git clone https://github.com/qy70/qianyu-workbench.git
+cd qianyu-workbench
+node --test test/*.test.mjs
 node examples/demo.mjs
 ```
 
 ---
 
-## 目录结构
+## 许可边界说明
 
-```text
-src/
-  ├── index.mjs         # 统一导出入口
-  ├── money.mjs         # BigInt 分校验、防浮点守卫、字符串解析与格式化
-  ├── rounding.mjs      # 基点 bps 计算与 half-up / floor / ceil / half-even 舍入
-  ├── tiers.mjs         # 边际累进 (marginal) 与整档 (flat) 阶梯引擎
-  ├── policy.mjs        # 不可变政策版本快照注册表
-  ├── installments.mjs  # 总额守恒的分期拆分引擎
-  ├── ledger.mjs        # Append-only 账本、SHA-256 哈希链与 Clawback 债务机制
-  └── recalc.mjs        # 月度结算与跨月回算差额生成器
-examples/
-  └── demo.mjs          # 完整端到端演示脚本
-test/                   # node:test 边界与集成测试套件
-```
-
----
-
-## 开源协议
-
-[MIT License](./LICENSE) © 2026 Qianyu
+- 本仓库公开的 `src/`、`test/` 与 `examples/` 确定性账本核心采用 **[MIT License](LICENSE)** 开源。
+- 完整的千羽私域工作台（`v1.5.0`）Electron 桌面外壳与内部系统适配器属于专有软件，不随本开源引擎仓库分发。

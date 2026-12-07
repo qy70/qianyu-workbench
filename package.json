@@ -1,7 +1,7 @@
 {
-  "name": "integer-cent-ledger",
-  "version": "1.0.0",
-  "description": "Zero-dependency, deterministic BigInt integer-cent commission ledger with tiered rates, configurable rounding, versioned policies, installment splits, cross-month recalculation, clawback debt tracking, and SHA-256 hash-chained auditability.",
+  "name": "qianyu-workbench",
+  "version": "1.5.0",
+  "description": "Qianyu Workbench (v1.5.0) — Human-in-the-Loop Operations Desktop Workbench & MIT Deterministic BigInt Ledger Engine (commissions, clawbacks, hash-chained auditability).",
   "type": "module",
   "main": "./src/index.mjs",
   "exports": {
@@ -22,18 +22,20 @@
     "demo": "node examples/demo.mjs"
   },
   "keywords": [
-    "ledger",
-    "commission",
+    "operations-workbench",
+    "human-in-the-loop",
+    "deterministic-ledger",
     "bigint",
+    "commission",
     "fintech",
-    "accounting",
-    "deterministic",
-    "audit",
-    "sha256",
-    "clawback",
-    "installments",
-    "ai-guardrails"
+    "sqlite",
+    "ai-copilot",
+    "zero-dependency"
   ],
-  "author": "Qianyu",
-  "license": "MIT"
+  "author": "Qianyu <https://ssrqy.cn/en/projects/operations/>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qy70/qianyu-workbench.git"
+  }
 }

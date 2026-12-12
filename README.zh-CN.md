@@ -59,13 +59,25 @@
 | --- | --- | --- |
 | [`src/money.mjs`](src/money.mjs) | `BigInt` 整数分货币原语 | 严格拒绝 IEEE-754 浮点数与非安全整数，彻底消除精度漂移 |
 | [`src/rounding.mjs`](src/rounding.mjs) | 万分比基点可配舍入引擎 | 对称支持 `half-up`、`floor`、`ceil` 与银行家舍入 `half-even` |
-| [`src/tiers.mjs`](src/tiers.mjs) | 边际递进与全额跃迁阶梯分佣 | 保证分片累计严格守恒，无 1 分误差累积 |
+| [`src/tiers.mjs`](src/tiers.mjs) | 边际递进与全额跃迁阶梯分佣 | 逐档舍入后求和，与合计后舍入可能相差一分或更多 |
 | [`src/policy.mjs`](src/policy.mjs) | 生效日版本化政策快照容器 | 防止后期修改返佣档位回溯污染历史订单 |
 | [`src/installments.mjs`](src/installments.mjs) | 分期付款与退款保总拆分 | 正向打款与负向退款均严格满足 `sum(parts) === totalCents` |
 | [`src/recalc.mjs`](src/recalc.mjs) | 跨月累计重算引擎 | 自动将延后发生的退款传播至历史月份，算出精确当期净差额 |
 | [`src/ledger.mjs`](src/ledger.mjs) | SHA-256 防篡改追加式审计账本 | 1 分钱改动或调序即破坏校验链；新入账优先自动冲抵 `CLAWBACK_DEBT` |
 
-### 本地运行 32 项单元测试与演练（`Node >= 18`，免 `npm install`）
+### 如何验证重复退款
+
+在仓库根目录执行 `node examples/demo.mjs`。示例使用虚构订单，将 100.01 美元拆成 30、30、40.01 美元。跨月退款后还需追回 6 美元，重试同一事件新增分录为 0，待追回金额保持 6 美元。[查看回归测试](test/replay.test.mjs)
+
+**旧账本升级。** 先备份原 JSON，核对最新已入账的结算快照，再进行首次写入。旧账本没有事件回执，若用退款前的快照重放已处理的退款，仍可能重复追款。应保留每次事件的原始请求用于重试。新版写入回执后，旧读写器无法打开新版 JSON。回退时需要恢复升级前备份并单独核对后续入账。
+
+- 同一账户下的 `orderId` 去掉前后空格后必须唯一。重算须传入受影响月份的完整订单，遗漏的订单视为移除。
+- 每个上游事件传入稳定的 `eventId`。相同请求重试返回 `replayed: true`、`postedDeltaCents: 0n` 和空分录。原计算差额仍会保留在 `totalDeltaCents`。同一事件编号用于不同请求会报错。省略编号时按快照变化等信息生成摘要，相同变化若确属两次事件，需分别指定编号。
+- 首次写入信任调用方的初始快照。成功后将账本和 `fullPeriods` 一起保存，新事件须使用最新快照。不要用旧事件的重放结果回写快照。零金额的 `RECALCULATION` 回执随账本 JSON 导出和恢复。
+- 批量写入只保证同一内存账本内原子提交。多进程接入须在共享数据库中使用事务、账户与事件联合唯一约束、快照版本校验。示例不产生外部付款。
+- 可选的 `tail-absorb` 模式会限制每期金额的绝对值不超过剩余可分金额，最后一个正权重分期吸收尾差。
+
+### 本地运行单元测试与演练（`Node >= 18`，免 `npm install`）
 
 ```bash
 git clone https://github.com/qy70/qianyu-workbench.git

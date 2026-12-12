@@ -5,6 +5,7 @@
  * updated cumulative volumes and producing net delta adjustment entries.
  */
 
+import { hashEntryPayload } from './ledger.mjs';
 import { assertNonNegativeCents } from './money.mjs';
 import { calculateTieredCommission } from './tiers.mjs';
 
@@ -66,16 +67,21 @@ function normalizeAndSortOrders(orders, accountId) {
   if (!Array.isArray(orders)) {
     throw new TypeError('orders must be an array');
   }
+  if (accountId !== accountId.trim()) throw new RangeError('Remove whitespace around accountId');
+  const seen = new Set();
   const filtered = orders
     .filter((o) => o && o.accountId === accountId)
     .map((o) => {
       if (typeof o.orderId !== 'string' || o.orderId.trim().length === 0) {
         throw new RangeError('Each order must have a non-empty orderId');
       }
+      const orderId = o.orderId.trim();
+      if (seen.has(orderId)) throw new RangeError(`Duplicate orderId for account: ${orderId}`);
+      seen.add(orderId);
       const period = o.period ? validatePeriod(o.period) : extractPeriod(o.orderDate);
       const amounts = resolveNetOrderAmountCents(o);
       return {
-        orderId: o.orderId.trim(),
+        orderId,
         accountId: o.accountId,
         orderDate: o.orderDate,
         period,
@@ -232,6 +238,8 @@ export function settleMonthlyPeriods({
  * @param {'continuous' | 'monthly'} [params.cumulativeScope='continuous']
  * @param {import('./ledger.mjs').CommissionLedger | null} [params.ledger=null]
  * @param {string | null} [params.effectiveDate=null]
+ * @param {string | null} [params.eventId=null] Stable upstream event ID scoped to this account.
+ *   Without one, identical snapshot transitions share a derived replay key.
  */
 export function recalculateFromMonth({
   accountId,
@@ -242,6 +250,7 @@ export function recalculateFromMonth({
   cumulativeScope = CumulativeScope.CONTINUOUS,
   ledger = null,
   effectiveDate = null,
+  eventId = null,
 }) {
   if (typeof accountId !== 'string' || accountId.trim().length === 0) {
     throw new RangeError('accountId must be a non-empty string');
@@ -249,17 +258,38 @@ export function recalculateFromMonth({
   const targetStartPeriod = validatePeriod(startPeriod);
   const scope = normalizeScope(cumulativeScope);
 
+  if (previousSettlement?.accountId != null && previousSettlement.accountId !== accountId) {
+    throw new RangeError('Previous settlement belongs to another account');
+  }
+  if (previousSettlement?.cumulativeScope != null && previousSettlement.cumulativeScope !== scope) {
+    throw new RangeError('Previous settlement has a different cumulative scope');
+  }
+  if (eventId !== null && (typeof eventId !== 'string' || !eventId.trim())) {
+    throw new RangeError('eventId must be a non-empty string');
+  }
+
   const prevPeriodsList = Array.isArray(previousSettlement)
     ? previousSettlement
-    : previousSettlement?.periods ?? [];
+    : previousSettlement?.fullPeriods ?? previousSettlement?.periods;
+  if (!Array.isArray(prevPeriodsList)) throw new TypeError('Previous settlement periods required');
   const prevMap = new Map();
   for (const p of prevPeriodsList) {
-    prevMap.set(validatePeriod(p.period), p);
+    const period = validatePeriod(p.period);
+    if (prevMap.has(period)) throw new RangeError(`Duplicate previous period: ${period}`);
+    prevMap.set(period, p);
   }
 
   const sortedUpdated = normalizeAndSortOrders(updatedOrders, accountId);
+  const retainedIds = new Set();
+  for (const [period, snapshot] of prevMap) {
+    if (period >= targetStartPeriod) continue;
+    for (const row of snapshot.orders ?? []) retainedIds.add(row.orderId);
+  }
   const ordersByPeriod = new Map();
   for (const o of sortedUpdated) {
+    if (o.period >= targetStartPeriod && retainedIds.has(o.orderId)) {
+      throw new RangeError(`Duplicate orderId in retained periods: ${o.orderId}`);
+    }
     if (!ordersByPeriod.has(o.period)) {
       ordersByPeriod.set(o.period, []);
     }
@@ -311,7 +341,6 @@ export function recalculateFromMonth({
   let runningAccrued = baseAccruedCents;
   const recalculatedPeriods = [];
   const deltas = [];
-  const ledgerEntriesCreated = [];
   let totalDeltaCents = 0n;
 
   for (const period of affectedPeriods) {
@@ -347,23 +376,6 @@ export function recalculateFromMonth({
       deltaCents,
     });
     deltas.push(deltaRecord);
-
-    if (ledger && deltaCents !== 0n) {
-      const postDate = effectiveDate ?? `${period}-28`;
-      const result = ledger.applyAdjustmentDelta({
-        accountId,
-        period,
-        effectiveDate: postDate,
-        deltaCents,
-        metadata: {
-          reason: 'cross-month-recalculation',
-          recalcStartPeriod: targetStartPeriod,
-          previousCommissionCents,
-          newCommissionCents: evaluated.commissionCents,
-        },
-      });
-      ledgerEntriesCreated.push(...result.entriesCreated);
-    }
   }
 
   // Reassemble full updated settlement timeline (preserving unaffected prior periods)
@@ -372,6 +384,20 @@ export function recalculateFromMonth({
     fullPeriods.push(prevMap.get(p));
   }
   fullPeriods.push(...recalculatedPeriods);
+
+  // Compute all periods before touching the ledger. A bad later policy must not
+  // leave a partial adjustment in an earlier period.
+  const previousPeriods = [...prevMap.keys()].sort().map((p) => prevMap.get(p));
+  const snapshotHash = (periods) => hashEntryPayload({ accountId, scope, periods });
+  const posting = ledger?.postRecalculation({
+    accountId,
+    startPeriod: targetStartPeriod,
+    effectiveDate,
+    eventId: eventId?.trim() ?? null,
+    previousHash: snapshotHash(previousPeriods),
+    nextHash: snapshotHash(fullPeriods),
+    deltas,
+  });
 
   return Object.freeze({
     accountId,
@@ -383,6 +409,8 @@ export function recalculateFromMonth({
     totalDeltaCents,
     recalculatedPeriods: Object.freeze(recalculatedPeriods),
     fullPeriods: Object.freeze(fullPeriods),
-    ledgerEntriesCreated: Object.freeze(ledgerEntriesCreated),
+    replayed: posting?.replayed ?? false,
+    postedDeltaCents: posting && !posting.replayed ? totalDeltaCents : 0n,
+    ledgerEntriesCreated: posting?.entriesCreated ?? Object.freeze([]),
   });
 }

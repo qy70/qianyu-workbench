@@ -22,6 +22,7 @@ export const EntryType = Object.freeze({
   CLAWBACK_DEBT: 'CLAWBACK_DEBT',
   DEBT_OFFSET: 'DEBT_OFFSET',
   DEBT_REPAYMENT: 'DEBT_REPAYMENT',
+  RECALCULATION: 'RECALCULATION',
 });
 
 const VALID_ENTRY_TYPES = new Set(Object.values(EntryType));
@@ -112,6 +113,10 @@ function applyEntryToBalances(balancesMap, entry) {
   const amt = assertCents(entry.amountCents, 'entry.amountCents');
 
   switch (entry.type) {
+    case EntryType.RECALCULATION:
+      if (amt !== 0n) return 'RECALCULATION receipts must have zero value';
+      break;
+
     case EntryType.COMMISSION_EARNED:
       if (amt < 0n) {
         return `COMMISSION_EARNED cannot be negative (${amt}n)`;
@@ -733,6 +738,70 @@ export class CommissionLedger {
       entriesCreated: Object.freeze(created),
       balanceAfter: this.getBalance(accountId),
     });
+  }
+
+  /**
+   * Commit one complete recalculation as a synchronous in-memory batch.
+   * A zero-value receipt keeps replay identity and the latest snapshot in
+   * the existing hash chain, including after exportJSON / fromJSON.
+   */
+  postRecalculation({ accountId, startPeriod, effectiveDate, eventId, previousHash, nextHash, deltas }) {
+    const requestHash = hashEntryPayload({ accountId, startPeriod, effectiveDate, previousHash, nextHash, deltas });
+    const key = hashEntryPayload({ accountId, event: eventId ?? requestHash, derived: eventId === null });
+    const receiptId = `recalc-${key}`;
+    if (this.#entryIds.has(receiptId)) {
+      const receipt = this.#entries.find((e) => e.entryId === receiptId);
+      if (receipt.type !== EntryType.RECALCULATION || receipt.metadata.requestHash !== requestHash) {
+        throw new RangeError('Recalculation event ID already used with a different request');
+      }
+      return { replayed: true, entriesCreated: Object.freeze([]) };
+    }
+
+    for (let i = this.#entries.length - 1; i >= 0; i--) {
+      const entry = this.#entries[i];
+      if (entry.type !== EntryType.RECALCULATION || entry.accountId !== accountId) continue;
+      if (entry.metadata.nextHash !== previousHash) {
+        throw new RangeError('Stale settlement snapshot: use the latest committed fullPeriods');
+      }
+      break;
+    }
+    if (eventId === null && previousHash === nextHash) {
+      return { replayed: false, entriesCreated: Object.freeze([]) };
+    }
+
+    // Entries are frozen and #append copies balances before changing them.
+    // Publish the draft only once all period postings and the receipt succeed.
+    const draft = new CommissionLedger({ autoOffsetDebt: this.#autoOffsetDebt });
+    draft.#entries = this.#entries.slice();
+    draft.#entryIds = new Set(this.#entryIds);
+    draft.#balances = this.#balances;
+    for (const { period, deltaCents, previousCommissionCents, newCommissionCents } of deltas) {
+      if (deltaCents === 0n) continue;
+      draft.applyAdjustmentDelta({
+        accountId, period, deltaCents,
+        effectiveDate: effectiveDate ?? `${period}-28`,
+        entryIdPrefix: `${receiptId}-${period}`,
+        metadata: {
+          reason: 'cross-month-recalculation',
+          recalcStartPeriod: startPeriod,
+          previousCommissionCents,
+          newCommissionCents,
+        },
+      });
+    }
+    draft.#append({
+      type: EntryType.RECALCULATION,
+      accountId, period: startPeriod,
+      effectiveDate: effectiveDate ?? `${startPeriod}-28`,
+      amountCents: 0n,
+      entryId: receiptId,
+      metadata: { eventId, requestHash, previousHash, nextHash },
+    });
+    const entriesCreated = Object.freeze(draft.#entries.slice(this.size));
+    this.#entries = draft.#entries;
+    this.#entryIds = draft.#entryIds;
+    this.#balances = draft.#balances;
+    return { replayed: false, entriesCreated };
   }
 
   /**

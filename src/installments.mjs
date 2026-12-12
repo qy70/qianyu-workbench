@@ -42,7 +42,7 @@ export function normalizeRemainderRule(rule = RemainderRule.LARGEST_REMAINDER) {
  * @param {Array<bigint | number>} weights Non-empty array of weights (>= 0, sum > 0)
  * @param {object} [options]
  * @param {string} [options.remainderRule='largest-remainder']
- * @param {string} [options.roundingMode='half-up'] Used for the first n-1 tranches in 'tail-absorb'
+ * @param {string} [options.roundingMode='half-up'] Applied before the last positive weight in 'tail-absorb'
  * @returns {{
  *   totalCents: bigint,
  *   weights: bigint[],
@@ -79,16 +79,19 @@ export function allocateByWeights(totalCents, weights, options = {}) {
   let residualCents;
 
   if (rule === RemainderRule.TAIL_ABSORB) {
-    parts = new Array(count);
-    let allocated = 0n;
-    for (let i = 0; i < count - 1; i++) {
+    // Never pay a zero-weight tranche or turn a small payout into a final refund.
+    parts = new Array(count).fill(0n);
+    let tail = count - 1;
+    while (normalizedWeights[tail] === 0n) tail--;
+    let remaining = total;
+    for (let i = 0; i < tail; i++) {
       const share = mulDivRound(total, normalizedWeights[i], totalWeight, roundingMode);
-      parts[i] = share;
-      allocated += share;
+      const exceedsRemaining = total >= 0n ? share > remaining : share < remaining;
+      parts[i] = exceedsRemaining ? remaining : share;
+      remaining -= parts[i];
     }
-    const tail = total - allocated;
-    parts[count - 1] = tail;
-    residualCents = tail - mulDivRound(total, normalizedWeights[count - 1], totalWeight, roundingMode);
+    parts[tail] = remaining;
+    residualCents = remaining - mulDivRound(total, normalizedWeights[tail], totalWeight, roundingMode);
   } else {
     // Base integer-truncation toward zero guarantees 0 <= |residual| < count
     const baseParts = new Array(count);

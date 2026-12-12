@@ -19,6 +19,12 @@
 
 ---
 
+## Run the ledger locally
+
+From this repository, run `node examples/demo.mjs` with Node.js 18 or later. No dependencies, credentials or model calls are needed. The synthetic example splits $100.01 into $30.00, $30.00 and $40.01, then recalculates three months after a refund. Retrying that refund leaves the $6.00 debt unchanged and creates no entries.
+
+[Read the example](examples/demo.mjs) · [Inspect the retry tests](test/replay.test.mjs)
+
 ## Sanitized Desktop UI Preview
 
 <table>
@@ -59,11 +65,21 @@ Try the live 18-module interactive browser simulation (including live net-receip
 | --- | --- | --- |
 | [`src/money.mjs`](src/money.mjs) | Exact integer-cent currency arithmetic | Rejects IEEE-754 floats & unsafe integers; lossless beyond `Number.MAX_SAFE_INTEGER` |
 | [`src/rounding.mjs`](src/rounding.mjs) | Configurable deterministic basis-points rounding | Supports `half-up`, `floor`, `ceil`, and `half-even` (banker's rounding) symmetrically |
-| [`src/tiers.mjs`](src/tiers.mjs) | Progressive marginal & flat tier calculators | Guarantees conservation of fractional cents across tier boundaries |
+| [`src/tiers.mjs`](src/tiers.mjs) | Progressive marginal & flat tier calculators | Rounds each marginal slice separately before adding the results |
 | [`src/policy.mjs`](src/policy.mjs) | Temporal versioned commission policy registry | Immutable effective-date snapshots preventing retroactive policy drift |
 | [`src/installments.mjs`](src/installments.mjs) | Penny-conserving multi-tranche splits | Ensures `sum(parts) === totalCents` for positive payouts & negative refunds alike |
 | [`src/recalc.mjs`](src/recalc.mjs) | Cross-month cumulative recalculation | Propagates late refunds across historical billing periods into exact monthly deltas |
 | [`src/ledger.mjs`](src/ledger.mjs) | Hash-chained append-only audit & clawback ledger | Links entries via SHA-256 `prevHash`, auto-offsets `CLAWBACK_DEBT` before payouts |
+
+### Posting a refund safely
+
+**Upgrading an existing ledger.** Back up the original JSON and reconcile the latest committed settlement before the first write. Older ledgers have no event receipts. Replaying an already applied refund with a pre-refund snapshot at migration can charge it again. Keep the original request for each retry. Once a new receipt is written, older readers cannot open that JSON. Restore the pre-upgrade backup for a rollback and reconcile later postings separately.
+
+- Supply one row per trimmed `orderId` per account. Duplicate rows are rejected. Supply the complete replacement order set for the affected months. An omitted order is treated as removed.
+- Use a stable `eventId` for each upstream change. Retrying the same request against the same ledger returns `replayed: true`, `postedDeltaCents: 0n` and no new entries. `totalDeltaCents` describes the calculation. Reusing an ID with a changed request is rejected. If omitted, a hash of the transition is used. Give separate events distinct IDs even if their amounts match.
+- The first posting trusts your starting snapshot. Persist the ledger and returned `fullPeriods` together. New events must use the latest committed snapshot. Never overwrite it with the result of an old replay. Each new posting includes a zero-value `RECALCULATION` receipt which survives ledger JSON export and import.
+- Batch updates are atomic inside a single in-memory ledger. Multiple processes still need a durable transaction, a unique account/event constraint and a snapshot version check in their shared store. No external payment is made here.
+- Marginal commission rounds each tier separately. This can differ by a cent from rounding the combined amount. The optional `tail-absorb` split caps earlier shares at the remaining amount and gives the balance to the last positive weight.
 
 ### Run Verification Suite Locally (`Node >= 18`, Zero `npm install` Needed)
 

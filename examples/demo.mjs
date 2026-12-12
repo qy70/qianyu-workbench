@@ -133,7 +133,8 @@ const updatedOrders = [
   { orderId: 'ord-03', accountId, orderDate: '2026-04-05', grossAmountCents: 100_000n },
 ];
 
-const recalc = recalculateFromMonth({
+const refundEvent = {
+  eventId: 'refund-ord-01-full',
   accountId,
   startPeriod: '2026-01',
   updatedOrders,
@@ -141,7 +142,8 @@ const recalc = recalculateFromMonth({
   policyRegistry: registry,
   ledger,
   effectiveDate: '2026-04-10',
-});
+};
+const recalc = recalculateFromMonth(refundEvent);
 
 console.log('[4] Cross-Month Recalculation after Jan Full Refund:');
 for (const d of recalc.deltas) {
@@ -154,9 +156,13 @@ console.log(
   `    Ledger -> paid=${usd(balAfter.paidCents)} (non-negative!), payable=${usd(balAfter.payableCents)}, clawbackDebt=${usd(balAfter.clawbackDebtCents)}\n`
 );
 
+const retry = recalculateFromMonth(refundEvent);
+console.log('[5] Same refund event, same old settlement:');
+console.log(`    replayed=${retry.replayed}, new entries=${retry.ledgerEntriesCreated.length}, posted=${usd(retry.postedDeltaCents)}, debt=${usd(ledger.getBalance(accountId).clawbackDebtCents)}\n`);
+
 // 6. SHA-256 hash-chain verification and tamper detection
 const validCheck = ledger.verify();
-console.log('[5] Hash-Chained Audit Verification:');
+console.log('[6] Hash-Chained Audit Verification:');
 console.log(
   `    Authentic ledger : valid=${validCheck.valid}, entries=${validCheck.entryCount}, headHash=${validCheck.headHash.slice(0, 16)}...`
 );
